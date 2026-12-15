@@ -4,6 +4,30 @@ All notable behavior changes ship in this file alongside the code that
 introduces them (see AGENTS.md). Version parity is enforced between
 `APPLICATION_VERSION`, the FreeBSD port's `DISTVERSION`, and the git tag.
 
+## Unreleased
+
+### Fixed
+
+- Handshake-era sessions are stored through the Tortilla `SessionStore`
+  (Tortilla re-vendored byte-identical from
+  `e13a744f346ca653f83b42cb3b5097cdb29d0a38`, including the optional
+  ValKey store; Continuum continues to use the file store). A session
+  store that cannot be reached returns HTTP 503 with JSON-RPC `-32603`
+  and logs the cause, including on `initialize`, later session requests,
+  and `DELETE`, instead of handing out an `MCP-Session-Id` that every
+  later request rejects or reporting a missing session. Session ids must
+  be 64-hex; malformed ids are never read or deleted.
+- `X-Api-Key` and `Authorization: Bearer` are read through
+  `getallheaders()` / `apache_request_headers()` with a `$_SERVER`
+  fallback, so Bearer auth works under Apache mod_php without
+  `CGIPassAuth`.
+
+### Changed
+
+- Handshake-era sessions expire after 7 days idle and expired session
+  files are swept. Previously a session lived until the client sent
+  `DELETE`.
+
 ## 0.5.3 (2026-11-07)
 
 ### Added

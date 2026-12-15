@@ -3,6 +3,23 @@
 Continuum follows semver. `UPGRADING.md` lists everything an operator must
 do when moving between versions; it ships with the code that requires it.
 
+## Unreleased
+
+No storage migration is required.
+
+- Handshake-era sessions now expire after 7 days idle and expired session
+  files are swept. A client holding a session older than that receives
+  `Session not found` and must send a new `initialize`. Sessions created
+  by the previous release are read normally until they go idle for that
+  long.
+- The web user must be able to create and write the session directory
+  (default `sys_get_temp_dir()/mcp-sessions`, mode `0700`). When the
+  session store is unavailable, `initialize` or a later session request
+  answers HTTP 503 with JSON-RPC `-32603`, `DELETE` answers 503, and the
+  cause is written to the PHP error log instead of failing silently.
+- `Authorization: Bearer` no longer requires `CGIPassAuth` on Apache
+  mod_php; `X-Api-Key` is unchanged.
+
 ## 0.5.3
 
 No storage migration is required. Session-targeted sends now fail with

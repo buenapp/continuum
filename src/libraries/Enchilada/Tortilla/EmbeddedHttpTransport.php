@@ -89,8 +89,20 @@ class EmbeddedHttpTransport
 	/** @var string|null Bearer token for authentication (null = no auth) */
 	private ?string $token;
 
-	/** @var string Directory for session token files */
-	private string $sessionDir;
+	/** Handshake-era sessions (legacy initialize flow). */
+	private SessionStoreInterface $sessions;
+
+	/** Reactor timer id of the session sweep (null while not listening). */
+	private ?string $sweepTimer = null;
+
+	/** Seconds between budgeted session sweeps. */
+	private const SWEEP_PERIOD_SECONDS = 60.0;
+
+	/**
+	 * Session directory entries examined per sweep. Bounds the blocking
+	 * filesystem work each sweep does on the reactor thread.
+	 */
+	private const SWEEP_BUDGET_ENTRIES = 256;
 
 	/**
 	 * @var string[] Browser Origin header values accepted (2026-07-28 DNS
@@ -124,6 +136,10 @@ class EmbeddedHttpTransport
 	 *   - port: int (default 8808)
 	 *   - token: string|null (bearer token, null to disable auth)
 	 *   - session_dir: string (default sys_get_temp_dir()/mcp-sessions)
+	 *   - session_ttl: int idle session lifetime in seconds (default
+	 *     SessionStore::DEFAULT_TTL_SECONDS; 0 keeps sessions until deleted)
+	 *   - session_store: SessionStoreInterface (default file SessionStore
+	 *     built from session_dir and session_ttl; overrides both when set)
 	 *   - allowed_origins: string[] (default []; ['*'] allows any Origin)
 	 */
 	public function __construct(callable $handler, array $modernVersions, array $legacyVersions, ReactorInterface $reactor, array $options = [])
@@ -133,7 +149,17 @@ class EmbeddedHttpTransport
 		$this->legacyVersions = $legacyVersions;
 		$this->reactor = $reactor;
 		$this->token = $options['token'] ?? null;
-		$this->sessionDir = $options['session_dir'] ?? sys_get_temp_dir() . '/mcp-sessions';
+		if (isset($options['session_store'])) {
+			if (!$options['session_store'] instanceof SessionStoreInterface) {
+				throw new \InvalidArgumentException('session_store must implement SessionStoreInterface');
+			}
+			$this->sessions = $options['session_store'];
+		} else {
+			$this->sessions = new SessionStore(
+				$options['session_dir'] ?? sys_get_temp_dir() . '/mcp-sessions',
+				$options['session_ttl'] ?? SessionStore::DEFAULT_TTL_SECONDS,
+			);
+		}
 		$this->allowedOrigins = $options['allowed_origins'] ?? [];
 
 		// Create the underlying HTTP server with our MCP request handler
@@ -157,11 +183,18 @@ class EmbeddedHttpTransport
 	}
 
 	/**
-	 * Start listening for MCP connections.
+	 * Start listening for MCP connections and schedule the session sweep.
 	 */
 	public function listen(): void
 	{
 		$this->httpServer->listen();
+		$this->sweepTimer = $this->reactor->repeat(self::SWEEP_PERIOD_SECONDS, function (): void {
+			try {
+				$this->sessions->sweep(self::SWEEP_BUDGET_ENTRIES);
+			} catch (\RuntimeException $e) {
+				$this->logSessionStoreFailure($e);
+			}
+		});
 		$this->log("MCP transport listening on port " . $this->httpServer->getPort());
 	}
 
@@ -170,6 +203,10 @@ class EmbeddedHttpTransport
 	 */
 	public function close(): void
 	{
+		if ($this->sweepTimer !== null) {
+			$this->reactor->cancel($this->sweepTimer);
+			$this->sweepTimer = null;
+		}
 		$this->httpServer->close();
 	}
 
@@ -270,7 +307,7 @@ class EmbeddedHttpTransport
 			}
 		} elseif (!$isInitialize) {
 			// Legacy path unchanged: session (if presented) then version.
-			if (!$this->validateSession($req, $res)) {
+			if (!$this->validateSession($req, $res, $request['id'] ?? null)) {
 				return;
 			}
 			if (!$this->validateProtocolVersion($req, $res)) {
@@ -295,8 +332,15 @@ class EmbeddedHttpTransport
 
 			// Create session on successful initialize (legacy era only —
 			// the modern revision has no protocol-level sessions to mint).
+			// A session that cannot be stored fails the initialize instead
+			// of handing out an id every later request would reject.
 			if ($isInitialize && isset($response['result']) && !$modern) {
-				$sessionId = $this->createSession();
+				try {
+					$sessionId = $this->sessions->create();
+				} catch (\RuntimeException $e) {
+					$this->sendSessionStoreUnavailable($res, $e, $request['id']);
+					return;
+				}
 				$res->setHeader('MCP-Session-Id', $sessionId);
 			}
 
@@ -388,9 +432,11 @@ class EmbeddedHttpTransport
 	{
 		$sessionId = $req->getHeader('mcp-session-id');
 		if ($sessionId !== null) {
-			$sessionFile = $this->sessionDir . '/' . basename($sessionId);
-			if (file_exists($sessionFile)) {
-				@unlink($sessionFile);
+			try {
+				$this->sessions->delete($sessionId);
+			} catch (\RuntimeException $e) {
+				$this->sendSessionStoreUnavailable($res, $e);
+				return;
 			}
 		}
 		$res->setStatus(200);
@@ -400,17 +446,27 @@ class EmbeddedHttpTransport
 	/**
 	 * Validate session ID on non-initialize requests.
 	 *
+	 * A storage failure answers HTTP 503 with JSON-RPC -32603 "Session store
+	 * unavailable"; the session's state is unknown, not absent.
+	 *
+	 * @param mixed $requestId JSON-RPC id of the request, when present
 	 * @return bool True if valid, false if response was sent with error
 	 */
-	private function validateSession(\EnchiladaREST\EnchiladaRequest $req, \EnchiladaREST\EnchiladaResponse $res): bool
+	private function validateSession(\EnchiladaREST\EnchiladaRequest $req, \EnchiladaREST\EnchiladaResponse $res, mixed $requestId = null): bool
 	{
 		$sessionId = $req->getHeader('mcp-session-id');
 		if ($sessionId === null) {
 			return true; // No session header = OK (stateless mode)
 		}
 
-		$sessionFile = $this->sessionDir . '/' . basename($sessionId);
-		if (!file_exists($sessionFile)) {
+		try {
+			$exists = $this->sessions->exists($sessionId);
+		} catch (\RuntimeException $e) {
+			$this->sendSessionStoreUnavailable($res, $e, $requestId);
+			return false;
+		}
+
+		if (!$exists) {
 			$res->setStatus(404);
 			$res->json([
 				'jsonrpc' => '2.0',
@@ -461,19 +517,6 @@ class EmbeddedHttpTransport
 	}
 
 	/**
-	 * Create a new session and return the session ID.
-	 */
-	private function createSession(): string
-	{
-		$sessionId = bin2hex(random_bytes(32));
-		if (!is_dir($this->sessionDir)) {
-			@mkdir($this->sessionDir, 0700, true);
-		}
-		file_put_contents($this->sessionDir . '/' . $sessionId, time());
-		return $sessionId;
-	}
-
-	/**
 	 * Send MCP response respecting Accept header (JSON vs SSE).
 	 */
 	private function sendMcpResponse(\EnchiladaREST\EnchiladaRequest $req, \EnchiladaREST\EnchiladaResponse $res, array $response): void
@@ -493,6 +536,24 @@ class EmbeddedHttpTransport
 		}
 
 		$res->send();
+	}
+
+	private function logSessionStoreFailure(\RuntimeException $e): void
+	{
+		$message = 'session store unavailable: ' . $e->getMessage();
+		error_log('Tortilla EmbeddedHttpTransport: ' . $message);
+		$this->log($message);
+	}
+
+	private function sendSessionStoreUnavailable(\EnchiladaREST\EnchiladaResponse $res, \RuntimeException $e, mixed $requestId = null): void
+	{
+		$this->logSessionStoreFailure($e);
+		$res->setStatus(503);
+		$res->json([
+			'jsonrpc' => '2.0',
+			'id' => $requestId,
+			'error' => ['code' => -32603, 'message' => 'Session store unavailable'],
+		]);
 	}
 
 	private function log(string $message): void

@@ -56,8 +56,9 @@ if ($requestUri === '/health') {
 // Per-agent API-key auth. Accepts "X-Api-Key: <key>" or "Authorization: Bearer <key>".
 global $SETTINGS;
 $agents = $SETTINGS ? ($SETTINGS->toArray()['agents'] ?? []) : [];
-$presented = $_SERVER['HTTP_X_API_KEY'] ?? null;
-if ($presented === null && preg_match('/^Bearer\s+(\S+)/i', $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''), $m)) {
+$presented = \Continuum\Http\RequestHeader::get('X-Api-Key');
+$authorization = \Continuum\Http\RequestHeader::get('Authorization') ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? null);
+if ($presented === null && is_string($authorization) && preg_match('/^Bearer\s+(\S+)/i', $authorization, $m)) {
     $presented = $m[1];
 }
 $agentName = null;

@@ -103,6 +103,10 @@ tests/         PHPUnit suite
 docs/          design documents
 ```
 
+Vendored Tortilla files under `src/libraries/Enchilada/Tortilla/` are
+byte-identical to upstream commit
+`e13a744f346ca653f83b42cb3b5097cdb29d0a38`.
+
 ## Install
 
 Requirements: **PHP 8.4** (extensions: ctype, curl, filter, mbstring),
