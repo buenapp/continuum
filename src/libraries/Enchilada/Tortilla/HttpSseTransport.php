@@ -70,8 +70,8 @@ class HttpSseTransport
 	/** @var string[] Handshake-era (initialize-based) versions accepted. */
 	private array $legacyVersions;
 
-	/** @var string Directory for session token files. */
-	private string $sessionDir;
+	/** Handshake-era sessions (legacy initialize flow). */
+	private SessionStoreInterface $sessions;
 
 	/**
 	 * @var string[] Browser Origin header values accepted (2026-07-28 DNS
@@ -117,14 +117,32 @@ class HttpSseTransport
 	 *                                    (e.g. McpServer::modernVersions())
 	 * @param string[]    $legacyVersions Handshake-era revisions accepted
 	 *                                    (e.g. McpServer::legacyVersions())
-	 * @param string|null $sessionDir     Session token directory (default: sys_get_temp_dir()/mcp-sessions)
+	 * @param string|null                $sessionDir     Session directory (default: sys_get_temp_dir()/mcp-sessions)
+	 * @param SessionStoreInterface|null $sessionStore   Injected session store (default: file SessionStore in $sessionDir)
 	 */
-	public function __construct(callable $handler, array $modernVersions, array $legacyVersions, ?string $sessionDir = null)
-	{
+	public function __construct(
+		callable $handler,
+		array $modernVersions,
+		array $legacyVersions,
+		?string $sessionDir = null,
+		?SessionStoreInterface $sessionStore = null
+	) {
 		$this->handler = $handler(...);
 		$this->modernVersions = $modernVersions;
 		$this->legacyVersions = $legacyVersions;
-		$this->sessionDir = $sessionDir ?? sys_get_temp_dir() . '/mcp-sessions';
+		$this->sessions = $sessionStore ?? new SessionStore($sessionDir ?? sys_get_temp_dir() . '/mcp-sessions');
+	}
+
+	/**
+	 * Set how long an unused session lives (default
+	 * SessionStore::DEFAULT_TTL_SECONDS). Each request on a session
+	 * renews it; 0 keeps sessions until the client deletes them.
+	 *
+	 * @param int $seconds Idle lifetime in seconds
+	 */
+	public function setSessionTtl(int $seconds): void
+	{
+		$this->sessions->setTtl($seconds);
 	}
 
 	/**
@@ -261,7 +279,7 @@ class HttpSseTransport
 			}
 		} elseif (!$isInitialize) {
 			// Legacy path unchanged: session (if presented) then version.
-			if (!$this->validateSession()) {
+			if (!$this->validateSession($request['id'] ?? null)) {
 				exit;
 			}
 			if (!$this->validateProtocolVersion()) {
@@ -297,9 +315,15 @@ class HttpSseTransport
 		}
 
 		// Create session on initialize (legacy era only — the modern
-		// revision has no protocol-level sessions to mint).
+		// revision has no protocol-level sessions to mint). A session that
+		// cannot be stored fails the initialize instead of handing out an
+		// id every later request would reject.
+		$sessionCreated = false;
 		if ($isInitialize && isset($response['result']) && !$modern) {
-			$this->createSession();
+			if (!$this->createSession($request['id'])) {
+				exit;
+			}
+			$sessionCreated = true;
 		}
 
 		// 2026-07-28: unknown RPC methods on modern requests answer 404
@@ -314,6 +338,17 @@ class HttpSseTransport
 
 		// Send response (SSE or JSON)
 		$this->sendResponse($response);
+
+		// Expired-session cleanup piggybacks on new sessions: at most one
+		// full sweep per period across all processes, after the reply. The
+		// response is already sent, so a sweep failure is logged and swallowed.
+		if ($sessionCreated) {
+			try {
+				$this->sessions->sweepIfDue();
+			} catch (\RuntimeException $e) {
+				$this->logSessionStoreFailure($e);
+			}
+		}
 	}
 
 	/**
@@ -388,9 +423,11 @@ class HttpSseTransport
 	{
 		$sessionId = $_SERVER['HTTP_MCP_SESSION_ID'] ?? null;
 		if ($sessionId !== null) {
-			$sessionFile = $this->sessionDir . '/' . basename($sessionId);
-			if (file_exists($sessionFile)) {
-				unlink($sessionFile);
+			try {
+				$this->sessions->delete($sessionId);
+			} catch (\RuntimeException $e) {
+				$this->sendSessionStoreUnavailable($e);
+				return;
 			}
 		}
 		// JSON content-type so strict clients do not trip on PHP's default
@@ -402,17 +439,27 @@ class HttpSseTransport
 	/**
 	 * Validate session ID on non-initialize requests.
 	 *
+	 * A storage failure answers HTTP 503 with JSON-RPC -32603 "Session store
+	 * unavailable"; the session's state is unknown, not absent.
+	 *
+	 * @param mixed $requestId JSON-RPC id of the request, when present
 	 * @return bool True if valid (or no session header sent), false if invalid session
 	 */
-	private function validateSession(): bool
+	private function validateSession(mixed $requestId = null): bool
 	{
 		$sessionId = $_SERVER['HTTP_MCP_SESSION_ID'] ?? null;
 		if ($sessionId === null) {
 			return true;
 		}
 
-		$sessionFile = $this->sessionDir . '/' . basename($sessionId);
-		if (!file_exists($sessionFile)) {
+		try {
+			$exists = $this->sessions->exists($sessionId);
+		} catch (\RuntimeException $e) {
+			$this->sendSessionStoreUnavailable($e, $requestId);
+			return false;
+		}
+
+		if (!$exists) {
 			http_response_code(404);
 			header('Content-Type: application/json');
 			echo json_encode([
@@ -461,15 +508,42 @@ class HttpSseTransport
 
 	/**
 	 * Create a new session and send the session ID header.
+	 *
+	 * When the session cannot be stored, logs the cause with error_log()
+	 * and answers the initialize with HTTP 503 and JSON-RPC -32603
+	 * "Session store unavailable" (no MCP-Session-Id header).
+	 *
+	 * @param mixed $requestId JSON-RPC id of the initialize request
+	 * @return bool True when the session was stored and its header sent
 	 */
-	private function createSession(): void
+	private function createSession(mixed $requestId): bool
 	{
-		$newSessionId = bin2hex(random_bytes(32));
-		if (!is_dir($this->sessionDir)) {
-			mkdir($this->sessionDir, 0700, true);
+		try {
+			$sessionId = $this->sessions->create();
+		} catch (\RuntimeException $e) {
+			$this->sendSessionStoreUnavailable($e, $requestId);
+			return false;
 		}
-		file_put_contents($this->sessionDir . '/' . $newSessionId, time());
-		header('MCP-Session-Id: ' . $newSessionId);
+
+		header('MCP-Session-Id: ' . $sessionId);
+		return true;
+	}
+
+	private function logSessionStoreFailure(\RuntimeException $e): void
+	{
+		error_log('Tortilla HttpSseTransport: session store unavailable: ' . $e->getMessage());
+	}
+
+	private function sendSessionStoreUnavailable(\RuntimeException $e, mixed $requestId = null): void
+	{
+		$this->logSessionStoreFailure($e);
+		http_response_code(503);
+		header('Content-Type: application/json');
+		echo json_encode([
+			'jsonrpc' => '2.0',
+			'id' => $requestId,
+			'error' => ['code' => -32603, 'message' => 'Session store unavailable'],
+		], JSON_UNESCAPED_SLASHES);
 	}
 
 	/**

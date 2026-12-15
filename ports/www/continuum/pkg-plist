@@ -35,6 +35,7 @@
 %%WWWDIR%%/classes/Continuum/Bridge/RankingProviderInterface.class.php
 %%WWWDIR%%/classes/Continuum/Bridge/XmppBridgeClient.class.php
 %%WWWDIR%%/classes/Continuum/Bridge/XmppBridgeInterface.class.php
+%%WWWDIR%%/classes/Continuum/Http/RequestHeader.class.php
 %%WWWDIR%%/classes/Continuum/Identity/Attestor.class.php
 %%WWWDIR%%/classes/Continuum/Identity/Cert.class.php
 %%WWWDIR%%/classes/Continuum/Identity/Envelope.class.php
@@ -61,7 +62,12 @@
 %%WWWDIR%%/libraries/Enchilada/Tortilla/Oauth3LOClient.php
 %%WWWDIR%%/libraries/Enchilada/Tortilla/OAuthCallbackHelper.php
 %%WWWDIR%%/libraries/Enchilada/Tortilla/RequestEra.php
+%%WWWDIR%%/libraries/Enchilada/Tortilla/SessionStore.php
+%%WWWDIR%%/libraries/Enchilada/Tortilla/SessionStoreInterface.php
 %%WWWDIR%%/libraries/Enchilada/Tortilla/StdioTransport.php
+%%WWWDIR%%/libraries/Enchilada/Tortilla/ValkeyCommandInterface.php
+%%WWWDIR%%/libraries/Enchilada/Tortilla/ValkeySessionStore.php
+%%WWWDIR%%/libraries/Enchilada/Tortilla/ValkeyStreamClient.php
 %%WWWDIR%%/libraries/EnchiladaHTTP/EnchiladaHTTP.class.php
 %%WWWDIR%%/libraries/EnchiladaHTTP/EnchiladaMultiHTTP.class.php
 %%WWWDIR%%/libraries/EnchiladaMCP/ElicitationRequired.class.php
