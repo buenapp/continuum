@@ -3,20 +3,32 @@
 Continuum follows semver. `UPGRADING.md` lists everything an operator must
 do when moving between versions; it ships with the code that requires it.
 
-## Unreleased
+## 0.5.4
 
-No storage migration is required.
+No storage migration is required, but refresh the session files right
+before upgrading if clients should keep their sessions.
 
 - Handshake-era sessions now expire after 7 days idle and expired session
-  files are swept. A client holding a session older than that receives
-  `Session not found` and must send a new `initialize`. Sessions created
-  by the previous release are read normally until they go idle for that
-  long.
+  files are swept. A client with an expired session receives
+  `Session not found` and must send a new `initialize`.
+- Releases before 0.5.4 do not record when a session was last used, so
+  0.5.4 counts the idle time of an existing session from its creation. A
+  session created more than 7 days before the upgrade is removed even if
+  it is in use. To give every existing session a new 7-day period, run
+  this as root right before installing the new package (adjust the path if
+  PHP uses another temporary directory):
+
+  ```sh
+  find /tmp/mcp-sessions -type f -exec touch {} +
+  ```
+
+- Session files have the same format in 0.5.3 and 0.5.4, so sessions
+  survive a downgrade.
 - The web user must be able to create and write the session directory
-  (default `sys_get_temp_dir()/mcp-sessions`, mode `0700`). When the
-  session store is unavailable, `initialize` or a later session request
-  answers HTTP 503 with JSON-RPC `-32603`, `DELETE` answers 503, and the
-  cause is written to the PHP error log instead of failing silently.
+  (default `sys_get_temp_dir()/mcp-sessions`, mode `0700`). When a session
+  cannot be stored, `initialize` answers HTTP 503 with JSON-RPC `-32603`
+  and the cause is written to the PHP error log. Requests with an existing
+  session id answer `Session not found` while the directory is unreadable.
 - `Authorization: Bearer` no longer requires `CGIPassAuth` on Apache
   mod_php; `X-Api-Key` is unchanged.
 - New optional setting `[embeddings] max_chars` (default 2000) limits how
