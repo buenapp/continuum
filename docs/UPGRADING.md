@@ -19,6 +19,11 @@ No storage migration is required.
   cause is written to the PHP error log instead of failing silently.
 - `Authorization: Bearer` no longer requires `CGIPassAuth` on Apache
   mod_php; `X-Api-Key` is unchanged.
+- New optional setting `[embeddings] max_chars` (default 2000) limits how
+  much of each text `context_pack` uses for ranking. The default fits
+  embedding models with a 2048-token limit. Set about 500 for models
+  limited to 512 tokens. If ranking fails, the PHP error log now has a
+  line starting with `Continuum: context_pack ranking failed`.
 
 ## 0.5.3
 

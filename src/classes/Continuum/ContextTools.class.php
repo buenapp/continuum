@@ -107,8 +107,10 @@ class ContextTools {
             if ($q === null) { return $items; }
             try {
                 return $this->ranker->rank($items, $q);
-            } catch (\Throwable) {
-                return $items; // ranking must never break the pack
+            } catch (\Throwable $e) {
+                // Ranking must never break the pack: keep the default order.
+                error_log('Continuum: context_pack ranking failed, using default order: ' . $e->getMessage());
+                return $items;
             }
         };
 

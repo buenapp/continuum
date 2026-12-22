@@ -42,6 +42,9 @@ debug = false
 ;url = https://embeddings.example.com
 ;model = all-MiniLM-L6-v2
 ;api_key = ""
+; Characters of each entry used for ranking. The default fits models with a
+; 2048-token limit; use about 500 for models limited to 512 tokens.
+;max_chars = 2000
 
 ; Long-term memory bridge (Heliofane MCP server) for promote_to_memory
 [heliofane]
