@@ -96,6 +96,49 @@ class RankingTest extends TestCase {
             new ContinuumStorage(new ValKeyStore(new FakeRespClient([])), $couch, new FakeArcade()),
             $failing
         );
-        $this->assertStringContainsString('anything', $tools->context_pack(null, null, 2000, 'q')->getStructuredContent()['pack']);
+        $log = tempnam(sys_get_temp_dir(), 'continuum-rank');
+        $previous = ini_set('error_log', $log);
+        try {
+            $pack = $tools->context_pack(null, null, 2000, 'q')->getStructuredContent()['pack'];
+            $logged = file_get_contents($log);
+        } finally {
+            ini_set('error_log', (string)$previous);
+            unlink($log);
+        }
+        $this->assertStringContainsString('anything', $pack);
+        $this->assertStringContainsString('context_pack ranking failed, using default order: embeddings down', $logged);
+    }
+
+    /** Like a real endpoint, rejects the whole batch when one input is too long. */
+    private function limitedProvider(int $limit): EmbeddingProvider {
+        return new class($limit) extends EmbeddingProvider {
+            public array $inputs = [];
+            public function __construct(private int $limit) {}
+            public function embed(array $inputs, string $model, string $apiKey = ''): array {
+                $this->inputs = $inputs;
+                foreach ($inputs as $text) {
+                    if (mb_strlen($text, 'UTF-8') > $this->limit) { throw new \RuntimeException('input is too large to process'); }
+                }
+                return array_map(fn($t) => str_contains($t, 'auth') ? [1.0, 0.0] : [0.0, 1.0], $inputs);
+            }
+        };
+    }
+
+    public function testOversizedEntryDoesNotDisableRanking(): void {
+        $provider = $this->limitedProvider(EmbeddingRanker::DEFAULT_MAX_CHARS);
+        $long = str_repeat('css polish ', 1500);
+        $ranked = (new EmbeddingRanker($provider, 'test-model'))->rank([
+            ['text' => $long, 'line' => $long],
+            ['text' => 'auth flow'],
+        ], 'auth');
+        $this->assertSame('auth flow', $ranked[0]['text']);
+        $this->assertSame($long, $ranked[1]['text']);
+        $this->assertSame($long, $ranked[1]['line']);
+    }
+
+    public function testMaxCharsAppliesToQueryAndKeepsCharactersWhole(): void {
+        $provider = $this->limitedProvider(4);
+        (new EmbeddingRanker($provider, 'test-model', '', 4))->rank([['text' => 'éèêëàâ']], 'auth and more');
+        $this->assertSame(['auth', 'éèêë'], $provider->inputs);
     }
 }

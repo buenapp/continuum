@@ -141,7 +141,8 @@ if ($embeddingsUrl !== '') {
     $ranker = new EmbeddingRanker(
         new EmbeddingProvider($embeddingsUrl),
         $SETTINGS->getString('embeddings', 'model', 'all-MiniLM-L6-v2'),
-        $SETTINGS->getString('embeddings', 'api_key', '')
+        $SETTINGS->getString('embeddings', 'api_key', ''),
+        $SETTINGS->getInt('embeddings', 'max_chars', EmbeddingRanker::DEFAULT_MAX_CHARS, 1)
     );
 }
 $heliofaneBridge = null;

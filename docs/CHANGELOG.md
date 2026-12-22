@@ -21,6 +21,12 @@ introduces them (see AGENTS.md). Version parity is enforced between
   `getallheaders()` / `apache_request_headers()` with a `$_SERVER`
   fallback, so Bearer auth works under Apache mod_php without
   `CGIPassAuth`.
+- `context_pack` ranks by relevance when a board entry, task title or
+  query is longer than the embedding model accepts. One oversized text
+  used to fail the whole embeddings request, and the pack silently kept
+  its default order. Ranking now uses the first `[embeddings] max_chars`
+  characters of each text (default 2000); the pack still contains the
+  full text. Ranking failures are written to the PHP error log.
 
 ### Changed
 
