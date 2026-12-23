@@ -3,6 +3,20 @@
 Continuum follows semver. `UPGRADING.md` lists everything an operator must
 do when moving between versions; it ships with the code that requires it.
 
+## Unreleased
+
+No action is required.
+
+- `context_pack` ranking caches embedding vectors in ValKey under
+  `continuum:vec:*`, about 4 bytes per vector dimension for each entry (3 KB
+  with 768 dimensions). Unused vectors expire within 7 days.
+- After replacing the embedding model without changing `[embeddings] url` or
+  `model`, delete the cached vectors:
+
+  ```sh
+  valkey-cli --scan --pattern 'continuum:vec:*' | xargs -n 100 valkey-cli del
+  ```
+
 ## 0.5.4
 
 No storage migration is required, but refresh the session files right

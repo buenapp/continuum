@@ -23,6 +23,9 @@
   adopted by another session of the same identity after any active message
   lease expires, with signed envelope fields left unchanged
 - `signal:{channel}` — PUBSUB channel (no persistence)
+- `vec:{sha256}` STR: embedding vector for `context_pack` ranking (float32),
+  written by `VectorCache`; the hash covers endpoint, model and ranked text,
+  expiry 5 to 7 days, safe to delete at any time
 
 Locks are acquire-by-`SET NX EX` and release by compare-and-delete Lua —
 a non-owner can never release someone else's lock.
