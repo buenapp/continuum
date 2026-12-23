@@ -4,6 +4,16 @@ All notable behavior changes ship in this file alongside the code that
 introduces them (see AGENTS.md). Version parity is enforced between
 `APPLICATION_VERSION`, the FreeBSD port's `DISTVERSION`, and the git tag.
 
+## Unreleased
+
+### Changed
+
+- `context_pack` keeps the embedding vectors of tasks and board entries in
+  ValKey, so a ranked pack only sends the query and new or changed entries
+  to the embeddings endpoint. Missing vectors are requested in batches and
+  stored as they arrive, within 10 seconds per ranked list. Without ValKey
+  the ranking still works, uncached.
+
 ## 0.5.4 (2026-12-22)
 
 ### Fixed

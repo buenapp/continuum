@@ -50,6 +50,7 @@
 %%WWWDIR%%/classes/Continuum/Storage/PrometheusExporter.class.php
 %%WWWDIR%%/classes/Continuum/Storage/RespClient.class.php
 %%WWWDIR%%/classes/Continuum/Storage/ValKeyStore.class.php
+%%WWWDIR%%/classes/Continuum/Storage/VectorCache.class.php
 %%WWWDIR%%/config/instructions.txt
 %%WWWDIR%%/config/settings.ini.sample
 %%WWWDIR%%/includes/bootstrap.inc.php

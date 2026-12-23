@@ -44,6 +44,7 @@ use Continuum\Storage\MetricsStore;
 use Continuum\Storage\MetricsCollector;
 use Continuum\Storage\PrometheusExporter;
 use Continuum\Storage\RespClient;
+use Continuum\Storage\VectorCache;
 
 // Health probe (unauthenticated; no sensitive data)
 $requestUri = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
@@ -138,11 +139,13 @@ if ($milestoneName !== 'none') {
 $ranker = null;
 $embeddingsUrl = trim($SETTINGS?->getString('embeddings', 'url', '') ?? '');
 if ($embeddingsUrl !== '') {
+    $embeddingsModel = $SETTINGS->getString('embeddings', 'model', 'all-MiniLM-L6-v2');
     $ranker = new EmbeddingRanker(
         new EmbeddingProvider($embeddingsUrl),
-        $SETTINGS->getString('embeddings', 'model', 'all-MiniLM-L6-v2'),
+        $embeddingsModel,
         $SETTINGS->getString('embeddings', 'api_key', ''),
-        $SETTINGS->getInt('embeddings', 'max_chars', EmbeddingRanker::DEFAULT_MAX_CHARS, 1)
+        $SETTINGS->getInt('embeddings', 'max_chars', EmbeddingRanker::DEFAULT_MAX_CHARS, 1),
+        new VectorCache(new RespClient($valkeyHost, $valkeyPort), $embeddingsUrl, $embeddingsModel)
     );
 }
 $heliofaneBridge = null;
