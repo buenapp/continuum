@@ -209,6 +209,40 @@ class ContinuumStorage implements ContinuumStorageInterface {
     public function listIdentities(): array {
         return $this->couch->listDocs('identities');
     }
+    /**
+     * Store a new task with its graph vertex and dependency edges. When the
+     * graph write fails, the document is removed again, so a failed call
+     * leaves no half-created task and can be repeated.
+     */
+    public function createTask(string $taskId, array $task, array $dependsOn = []): array {
+        $task['scope'] = Scope::canonical($task['scope'] ?? null);
+        $wrote = $this->couch->put('tasks', $taskId, $task);
+        try {
+            $this->arcade->upsertTaskNode($taskId, $task);
+            foreach ($dependsOn as $parentId) { $this->arcade->linkTasks($taskId, $parentId); }
+        } catch (\Throwable $e) {
+            $this->discardTask($taskId, (string)$wrote['rev'], $e);
+            throw $e;
+        }
+        $this->publishChanges(['continuum://tasks', "continuum://tasks/{$taskId}"]);
+        return $wrote;
+    }
+
+    /** Undo a partial createTask(); throws only when the document remains. */
+    private function discardTask(string $taskId, string $rev, \Throwable $cause): void {
+        try {
+            $this->arcade->deleteTaskNode($taskId);
+        } catch (\Throwable $e) {
+            error_log("Continuum: vertex of discarded task {$taskId} may remain: {$e->getMessage()}");
+        }
+        try {
+            $this->couch->deleteDoc('tasks', $taskId, $rev);
+        } catch (\Throwable $e) {
+            throw new \RuntimeException("task {$taskId} was stored without its graph entry and could not be removed"
+                . " ({$e->getMessage()}): {$cause->getMessage()}", 0, $cause);
+        }
+    }
+
     public function saveTask(string $taskId, array $task, ?string $rev = null): array {
         $task['scope'] = Scope::canonical($task['scope'] ?? null);
         $wrote = $this->couch->put('tasks', $taskId, $task, $rev);

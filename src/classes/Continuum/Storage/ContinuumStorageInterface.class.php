@@ -46,6 +46,8 @@ interface ContinuumStorageInterface {
     public function saveIdentity(string $workstream, array $identity, ?string $rev = null): array;
     public function loadIdentity(string $workstream): ?array;
     public function listIdentities(): array;   // workstream => doc
+    /** Store a new task, its vertex and dependency edges; all or nothing. */
+    public function createTask(string $taskId, array $task, array $dependsOn = []): array;
     public function saveTask(string $taskId, array $task, ?string $rev = null): array;
     public function loadTask(string $taskId): ?array;
     public function listTaskIds(): array;

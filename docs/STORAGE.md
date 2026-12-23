@@ -56,6 +56,15 @@ Vertex types `Task` (unique index on `id`) and `Agent` (unique index on
 creates types/properties/indexes idempotently. Edges are traversed with
  `out()/in()` label hops (ArcadeDB dialect), not `.inV()`.
 
+ArcadeDB uses optimistic concurrency per storage page: parallel writes to
+one type can conflict even on different records, and the loser gets a 503
+`ConcurrentModificationException`. `ArcadeDBStore::command()` therefore
+sends `retries`, the number of attempts the server may make; each attempt
+is a complete transaction. ArcadeDB's default is a single attempt.
+
+`createTask()` writes the CouchDB document first and then the vertex and
+`DEPENDS_ON` edges. If the graph write fails, it deletes both again.
+
 ## Configuration
 
 Endpoints live in `settings.ini` sections `[valkey]`, `[couchdb]`,

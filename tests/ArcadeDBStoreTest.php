@@ -27,6 +27,50 @@ class ArcadeDBStoreTest extends TestCase {
         $this->assertCount(0, $commands);
     }
 
+    public function testEnsureSchemaToleratesParallelCreation(): void {
+        $exists = ['result' => [['c' => 1]]];
+        $arcade = new FakeArcade([
+            ['result' => [['c' => 0]]],                                                  // Task missing
+            ['code' => 500, 'body' => ['detail' => "Cannot create type 'Task' because already exists"]],
+            ['result' => []],                                                            // repeat is a no-op
+            $exists, $exists, $exists, $exists, $exists,
+        ]);
+        $arcade->ensureSchema();
+        $this->assertCount(8, $arcade->calls);
+        $this->assertSame('CREATE VERTEX TYPE Task IF NOT EXISTS', $arcade->calls[1]['body']['command']);
+        $this->assertSame($arcade->calls[1], $arcade->calls[2]);
+    }
+
+    public function testEnsureSchemaReportsPersistentFailure(): void {
+        $denied = ['code' => 403, 'body' => ['detail' => 'not allowed']];
+        $arcade = new FakeArcade([['result' => [['c' => 0]]], $denied, $denied]);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('not allowed');
+        $arcade->ensureSchema();
+    }
+
+    public function testEveryCommandAsksTheServerToRetryConflicts(): void {
+        $arcade = new FakeArcade();
+        $arcade->upsertTaskNode('T-1', ['title' => 'demo']);
+        $arcade->linkTasks('T-1', 'T-2');
+        $arcade->mapAgentRelationship('agent-a', 'T-1');
+        $arcade->unclaim('T-1');
+        $arcade->deleteTaskNode('T-1');
+        $this->assertCount(6, $arcade->calls);
+        foreach ($arcade->calls as $c) {
+            $this->assertGreaterThan(1, $c['body']['retries'] ?? 0, $c['body']['command']);
+        }
+    }
+
+    public function testCommandFailureCarriesServerDetail(): void {
+        $arcade = new FakeArcade([['code' => 503, 'body' => [
+            'error' => 'Cannot execute command', 'detail' => 'Concurrent modification on page 1/0',
+        ]]]);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/^ArcadeDB command failed \(503\): UPDATE Task .*\(Concurrent modification on page 1\/0\)$/');
+        $arcade->upsertTaskNode('T-1');
+    }
+
     public function testLinkTasksEdgeDirection(): void {
         $arcade = new FakeArcade();
         $arcade->linkTasks('T-child', 'T-parent');
