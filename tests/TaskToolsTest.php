@@ -97,6 +97,23 @@ class TaskToolsTest extends TestCase {
         $this->assertCount(4, $couch->calls);
     }
 
+    public function testFailedCreateIsNeitherQueuedNorLogged(): void {
+        $resp = new FakeRespClient([]);
+        $couch = new FakeCouch([
+            ['code' => 201, 'body' => ['id' => 'x', 'rev' => '1-a']],               // PUT task doc
+            ['code' => 200, 'body' => ['ok' => true]],                              // DELETE task doc
+        ]);
+        $arcade = new FakeArcade([['code' => 503, 'body' => ['detail' => 'conflict detail']]]);
+        try {
+            (new TaskTools($this->storage($couch, $resp, $arcade)))->task_create('Demo', 'proj');
+            $this->fail('expected the graph failure');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('conflict detail', $e->getMessage());
+        }
+        $this->assertSame(['PUT', 'DELETE'], array_column($couch->calls, 'verb'));
+        $this->assertSame([], $resp->calls);
+    }
+
     public function testCreateRejectsInvalidScope(): void {
         $this->expectException(\InvalidArgumentException::class);
         (new TaskTools($this->storage(new FakeCouch([]))))->task_create('X', '_bad');

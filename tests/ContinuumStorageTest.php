@@ -24,6 +24,71 @@ class ContinuumStorageTest extends TestCase {
         $this->assertStringContainsString('UPDATE Task', $arcade->calls[0]['body']['command']);
     }
 
+    public function testCreateTaskLinksDependencies(): void {
+        $couch = new FakeCouch([['code' => 201, 'body' => ['id' => 'T-1', 'rev' => '1-a']]]);
+        $arcade = new FakeArcade();
+        $wrote = $this->facade($couch, $arcade)->createTask('T-1', ['title' => 'demo', 'scope' => 'PrOj'], ['T-A', 'T-B']);
+        $this->assertSame('1-a', $wrote['rev']);
+        $this->assertSame('proj', $couch->calls[0]['data']['scope']);
+        $this->assertSame(['T-A', 'T-B'], array_column(array_column(array_column($arcade->calls, 'body'), 'params'), 'parent'));
+    }
+
+    public function testCreateTaskRemovesDocumentWhenVertexFails(): void {
+        $couch = new FakeCouch([
+            ['code' => 201, 'body' => ['id' => 'T-1', 'rev' => '1-a']],
+            ['code' => 200, 'body' => ['ok' => true]],
+        ]);
+        $arcade = new FakeArcade([['code' => 503, 'body' => ['detail' => 'conflict detail']]]);
+        try {
+            $this->facade($couch, $arcade)->createTask('T-1', ['title' => 'demo']);
+            $this->fail('expected the graph failure');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('conflict detail', $e->getMessage());
+        }
+        $this->assertSame('DELETE', $couch->calls[1]['verb']);
+        $this->assertSame('continuum_tasks/T-1?rev=1-a', $couch->calls[1]['path']);
+    }
+
+    public function testCreateTaskRemovesVertexAndDocumentWhenLinkFails(): void {
+        $couch = new FakeCouch([
+            ['code' => 201, 'body' => ['id' => 'T-1', 'rev' => '1-a']],
+            ['code' => 200, 'body' => ['ok' => true]],
+        ]);
+        $arcade = new FakeArcade([['result' => []], ['code' => 503, 'body' => ['detail' => 'conflict detail']]]);
+        try {
+            $this->facade($couch, $arcade)->createTask('T-1', ['title' => 'demo'], ['T-A']);
+            $this->fail('expected the graph failure');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('CREATE EDGE DEPENDS_ON', $e->getMessage());
+        }
+        $this->assertStringContainsString('DELETE FROM Task', $arcade->calls[2]['body']['command']);
+        $this->assertSame('DELETE', $couch->calls[1]['verb']);
+    }
+
+    public function testCreateTaskReportsDocumentItCouldNotRemove(): void {
+        $couch = new FakeCouch([
+            ['code' => 201, 'body' => ['id' => 'T-1', 'rev' => '1-a']],
+            ['code' => 500, 'body' => []],
+        ]);
+        $arcade = new FakeArcade([['code' => 503, 'body' => ['detail' => 'conflict detail']]]);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/^task T-1 was stored without its graph entry.*conflict detail/');
+        $this->facade($couch, $arcade)->createTask('T-1', ['title' => 'demo']);
+    }
+
+    public function testCreateTaskLeavesExistingTaskAloneOnIdCollision(): void {
+        $couch = new FakeCouch([['code' => 409, 'body' => ['error' => 'conflict']]]);
+        $arcade = new FakeArcade();
+        try {
+            $this->facade($couch, $arcade)->createTask('T-1', ['title' => 'demo']);
+            $this->fail('expected the revision conflict');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('revision conflict', $e->getMessage());
+        }
+        $this->assertCount(1, $couch->calls);
+        $this->assertCount(0, $arcade->calls);
+    }
+
     public function testScopeNormalizationKeepsOtherIdentifiersExact(): void {
         $resp = new FakeRespClient([]);
         $couch = new FakeCouch([

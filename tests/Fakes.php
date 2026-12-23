@@ -50,8 +50,10 @@ class FakeArcade extends ArcadeDBStore {
     }
     public function call($method, $data = NULL, $http_verb = 'GET', $extra_headers = array(), $timeout = NULL, $format = 'json') {
         $this->calls[] = ['endpoint' => $method, 'body' => $data];
-        $this->last_http_code = 200;
-        return array_shift($this->script) ?? ['result' => []];
+        $next = array_shift($this->script) ?? ['result' => []];
+        // An entry with a 'code' scripts the HTTP status too, like FakeCouch.
+        $this->last_http_code = $next['code'] ?? 200;
+        return isset($next['code']) ? $next['body'] : $next;
     }
 }
 

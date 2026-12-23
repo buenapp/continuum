@@ -57,7 +57,7 @@ class TaskTools {
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $taskId = 'T-' . strtoupper(bin2hex(random_bytes(4)));
             try {
-                $this->storage->saveTask($taskId, $task = [
+                $this->storage->createTask($taskId, $task = [
                     'title' => $title,
                     'scope' => $scope,
                     'status' => 'pending',
@@ -70,14 +70,11 @@ class TaskTools {
                     'updated_at' => $now,
                     'notes' => [],
                     'handoffs' => [],
-                ]);
+                ], $dependsOn ?? []);
                 break;
             } catch (\RuntimeException $e) {
                 if ($attempt === 2 || !str_contains($e->getMessage(), 'revision conflict')) { throw $e; }
             }
-        }
-        foreach ($dependsOn ?? [] as $parentId) {
-            $this->storage->linkTasks($taskId, $parentId);
         }
         $this->storage->enqueueTask($task['scope'], $taskId, ['title' => $title, 'priority' => $priority]);
         $this->storage->appendLog(CONTINUUM_AGENT, 'task_create', [

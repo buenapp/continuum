@@ -4,6 +4,25 @@ All notable behavior changes ship in this file alongside the code that
 introduces them (see AGENTS.md). Version parity is enforced between
 `APPLICATION_VERSION`, the FreeBSD port's `DISTVERSION`, and the git tag.
 
+## Unreleased
+
+### Fixed
+
+- Parallel `task_create`, `task_claim` and other task calls no longer fail
+  with `ArcadeDB command failed (503)`. ArcadeDB rejects simultaneous writes
+  to the same storage page, even for different tasks, and expects the
+  transaction to be repeated. Every graph command now lets the server make
+  up to 30 attempts.
+- A `task_create` that still fails in the graph removes the task document it
+  already stored. Previously the task stayed visible in `task_list` without
+  a vertex, queue entry or event, and repeating the call made a duplicate.
+- Parallel first requests against an empty ArcadeDB database no longer fail
+  while creating the schema.
+
+### Changed
+
+- ArcadeDB error messages include the server's reason.
+
 ## 0.5.5 (2026-12-22)
 
 ### Changed

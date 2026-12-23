@@ -3,6 +3,17 @@
 Continuum follows semver. `UPGRADING.md` lists everything an operator must
 do when moving between versions; it ships with the code that requires it.
 
+## Unreleased
+
+No action is required.
+
+- Parallel task calls that failed with `ArcadeDB command failed (503)` in
+  earlier releases may have left pending tasks behind, often as duplicates
+  of a repeated `task_create`. They have no `task_create` event. They can be
+  used normally: the next status change or claim adds the missing graph
+  entry, but not missing `dependsOn` links. To remove a duplicate, claim it
+  and set it to `cancelled`.
+
 ## 0.5.5
 
 No action is required.
