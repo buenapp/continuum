@@ -3,7 +3,7 @@
 Continuum follows semver. `UPGRADING.md` lists everything an operator must
 do when moving between versions; it ships with the code that requires it.
 
-## Unreleased
+## 0.5.5
 
 No action is required.
 
@@ -13,11 +13,6 @@ No action is required.
   used normally: the next status change or claim adds the missing graph
   entry, but not missing `dependsOn` links. To remove a duplicate, claim it
   and set it to `cancelled`.
-
-## 0.5.5
-
-No action is required.
-
 - `context_pack` ranking caches embedding vectors in ValKey under
   `continuum:vec:*`, about 4 bytes per vector dimension for each entry (3 KB
   with 768 dimensions). Vectors expire within 7 days.
